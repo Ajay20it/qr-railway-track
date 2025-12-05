@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Laser QR Track Fittings – AI Dashboard</title>
+
+<!-- CSS / Libraries -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+<script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<!-- Leaflet -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<style>
+/* --- keep all previous CSS intact --- */
+body { font-family:'Roboto',sans-serif; margin:0;padding:0;overflow-x:hidden;color:#fff;background:#0b2447; }
+#bg-video { position:fixed;top:0;left:0;width:100%;height:100%;object-fit:cover;z-index:-3;filter:brightness(0.45) contrast(1.05); }
+body::before { content:'';position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.45);z-index:-2; }
+.rails { position:fixed;top:0;left:0;width:200%;height:100%;background: repeating-linear-gradient(90deg, transparent, transparent 20px, #ffa500 20px, #ffa500 22px); background-size:50px 100%; z-index:-1; animation:moveRails 5s linear infinite; opacity:0.12; }
+@keyframes moveRails {0%{transform:translateX(0);}100%{transform:translateX(-50px);} }
+header { background:linear-gradient(90deg,#0f2c54,#0056b3); color:#fff; padding:18px; text-align:center; font-size:1.6rem; font-weight:700; border-bottom:4px solid #ffa500; position:sticky; top:0; z-index:3; }
+.container { max-width:1200px; margin:18px auto; padding:12px; position:relative; z-index:2; }
+.card { background: rgba(255,255,255,0.95); color:#000; border-radius:12px; padding:20px; margin-bottom:18px; box-shadow:0 10px 30px rgba(0,0,0,0.25); }
+.card small { color:#666; display:block; margin-top:6px; }
+input, select, button { padding:10px; margin:8px 0; width:100%; border-radius:8px; border:1px solid #ccc; font-size:1rem; box-sizing:border-box; }
+button { background:#ffa500;color:#fff;cursor:pointer;font-weight:700;border:none; }
+button.return { background:#0056b3; }
+button:hover { filter:brightness(0.95); }
+#scanner { width:100%; height:80vh; border-radius:10px; overflow:hidden; background:#000; display:flex; align-items:center; justify-content:center; }
+#scan-result { font-weight:700; margin-top:10px; color:#ff8c00; }
+table { width:100%; border-collapse:collapse; background:rgba(255,255,255,0.95); color:#000; border-radius:8px; overflow:auto; display:block; }
+th, td { padding:10px 12px; border-bottom:1px solid #e6e6e6; text-align:left; white-space:nowrap; }
+th { background:#0056b3; color:#fff; position:sticky; top:0; }
+#map { height:400px; width:100%; border-radius:10px; margin-top:10px; }
+.notice { color:#b00020; font-weight:700; margin-top:6px; }
+.flash { animation:flash 1s ease-in-out 2; }
+@keyframes flash {0%{background:#ffcccc}50%{background:transparent}100%{background:#ffcccc}}
+.page { display:none; }
+.page.active { display:block; }
+</style>
+</head>
+<body>
+<video autoplay muted loop id="bg-video" playsinline>
+  <source src="https://player.vimeo.com/external/375152688.sd.mp4?s=b3f1436b0c57d23268e0e1eec0191e6ef4c4c5d8&profile_id=139&oauth2_token_id=57447761" type="video/mp4">
+</video>
+<div class="rails"></div>
+<header>Laser QR Track Fittings – AI Inspection System</header>
+<div class="container">
+
+  <!-- LOGIN PAGE -->
+  <div id="login-page" class="page active card">
+    <h2>🔑 Employee Login</h2>
+    <input id="login-email" type="email" placeholder="Email" />
+    <input id="login-pass" type="password" placeholder="Password" />
+    <button id="btn-login" onclick="login()">Login</button>
+    <div id="session-actions" style="display:none;margin-top:10px;">
+      <p><small id="session-msg"></small></p>
+      <button onclick="continueSession()">Continue with this account</button>
+      <button onclick="useDifferentAccount()">Use different account (logout)</button>
+    </div>
+    <p id="auth-msg" class="notice"></p>
+    <small>Notes: page must be served from <strong>https://</strong> or <strong>localhost</strong> for camera access.</small>
+  </div>
+
+  <!-- DASHBOARD PAGE -->
+  <div id="dashboard" class="page card">
+    <button class="return" onclick="logout()"><i class="fas fa-sign-out-alt"></i> Logout</button>
+
+    <!-- Employee Info -->
+    <div class="card">
+      <h3>👷 Employee Info</h3>
+      <input id="emp-id" type="text" placeholder="Employee ID (optional)" />
+      <input id="emp-name" type="text" placeholder="Employee Name (optional)" />
+      <input id="emp-age" type="number" placeholder="Age (optional)" />
+      <input id="emp-contact" type="text" placeholder="Contact (optional)" />
+      <input id="emp-exp" type="text" placeholder="Experience (optional)" />
+      <input id="emp-supply" type="date" placeholder="Supply Date (optional)" />
+      <small>Fill these before scanning to attach employee info to inspection record. Fields are optional; defaults used if left empty.</small>
+    </div>
+
+    <!-- Status -->
+    <div class="card">
+      <h3>⚙ Fitting Status</h3>
+      <select id="fitting-status">
+        <option value="good" selected>Good</option>
+        <option value="defective">Defective</option>
+      </select>
+    </div>
+
+    <!-- Scanner -->
+    <div class="card">
+      <h3>📷 QR Scanner (Full screen scan area)</h3>
+      <div id="scanner"></div>
+      <p id="scan-result">Scanner idle</p>
+      <small>Tip: put the QR poster close to your laptop camera and fill employee fields above before scanning.</small>
+    </div>
+
+    <!-- Records & export -->
+    <div class="card">
+      <h3>📑 Inspection Records</h3>
+      <button onclick="downloadExcel()">⬇ Download Excel</button>
+      <table>
+        <thead>
+          <tr><th>Employee</th><th>Fitting ID</th><th>Zone</th><th>Installed On</th><th>Stage</th><th>Status</th><th>Timestamp</th></tr>
+        </thead>
+        <tbody id="records"></tbody>
+      </table>
+    </div>
+
+    <!-- Defective alerts & analytics -->
+    <div class="card">
+      <h3>⚠ Recent Defective Alerts</h3>
+      <ul id="defective-alerts"></ul>
+      <h3 style="margin-top:14px;">📊 Analytics</h3>
+      <p>Total inspections: <strong id="total-inspections">0</strong></p>
+      <p>AI Repairs: <strong id="ai-repairs">0</strong></p>
+      <p>Unique employees: <strong id="unique-employees">0</strong></p>
+      <canvas id="scanChart" style="max-height:220px;"></canvas>
+    </div>
+
+    <!-- Map -->
+    <div class="card">
+      <h3>🗺 Track Condition Map (Central → Tambaram)</h3>
+      <div id="map"></div>
+      <p style="margin-top:8px"><small>Route is Central → Tambaram. Markers: green = good, red = defective.</small></p>
+      <p id="map-note" class="notice" style="display:none;"></p>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+// --- Firebase imports ---
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.3/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.12.3/firebase-auth.js";
+import { getFirestore, collection, addDoc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.3/firebase-firestore.js";
+
+// Firebase config
+const firebaseConfig = {
+  apiKey:"AIzaSyA_Y5uzKH1_sEGalo1l9smLEDGgAdVZZ_g",
+  authDomain:"laser-qr-track-fittings.firebaseapp.com",
+  projectId:"laser-qr-track-fittings",
+  storageBucket:"laser-qr-track-fittings.appspot.com",
+  messagingSenderId:"1000898585530",
+  appId:"1:1000898585530:web:88366e10fdb2c214103383"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+// DOM refs
+const loginPage=document.getElementById('login-page');
+const dashboardPage=document.getElementById('dashboard');
+const authMsg=document.getElementById('auth-msg');
+const sessionActions=document.getElementById('session-actions');
+const sessionMsg=document.getElementById('session-msg');
+const scanResult=document.getElementById('scan-result');
+const recordsTable=document.getElementById('records');
+const defectiveAlertsEl=document.getElementById('defective-alerts');
+const totalInspectionsEl=document.getElementById('total-inspections');
+const aiRepairsEl=document.getElementById('ai-repairs');
+const uniqueEmployeesEl=document.getElementById('unique-employees');
+const scanChartCtx=document.getElementById('scanChart').getContext('2d');
+const mapNoteEl=document.getElementById('map-note');
+
+let html5QrCodeInstance=null;
+let lastScan={text:null, ts:0};
+let scanChart=null;
+let authUser=null;
+
+// --- Navigation ---
+function showPage(id){document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));document.getElementById(id).classList.add('active');}
+
+// --- Auth ---
+setPersistence(auth,browserSessionPersistence).catch(()=>{});
+onAuthStateChanged(auth,user=>{authUser=user;updateLoginUI();});
+function updateLoginUI(){authMsg.textContent="";if(authUser){sessionActions.style.display="block";sessionMsg.textContent=`Detected signed-in user: ${authUser.email}. Click Continue to open dashboard or Use different account to logout.`;showPage('login-page');}else{sessionActions.style.display="none";sessionMsg.textContent="";showPage('login-page');}}
+window.login=async function(){const email=document.getElementById('login-email').value.trim();const pass=document.getElementById('login-pass').value.trim();authMsg.textContent="";if(!email||!pass){authMsg.textContent="⚠ Please enter email and password.";return;}try{await signInWithEmailAndPassword(auth,email,pass);continueSession();}catch(err){authMsg.textContent="❌ Login failed: "+(err?.message||err);}};
+window.continueSession=function(){if(!authUser){authMsg.textContent="No active session found; please login.";return;}startDashboard(authUser.email);showPage('dashboard');};
+window.useDifferentAccount=async function(){try{await signOut(auth);authMsg.textContent="Signed out. Enter credentials to sign in.";sessionActions.style.display="none";}catch(err){authMsg.textContent="Could not sign out: "+err?.message;}};
+window.logout=async function(){try{await stopScanner();}catch(_){}await signOut(auth);showPage('login-page');};
+
+// --- QR scanner ---
+async function startScanner(userEmail){await stopScanner().catch(()=>{});html5QrCodeInstance=new Html5Qrcode("scanner");let cameraId=null;try{const devices=await Html5Qrcode.getCameras();if(devices&&devices.length){cameraId=devices[0].id;for(const c of devices){const label=(c.label||"").toLowerCase();if(label.includes("camera")||label.includes("front")||label.includes("user")){cameraId=c.id;break;}}}else throw new Error("No cameras found");}catch(err){scanResult.textContent="Camera error: "+(err?.message||err);return;}try{await html5QrCodeInstance.start(cameraId,{fps:10},scannedText=>onQrScanned(scannedText,userEmail),e=>{});scanResult.textContent="Scanner ready — point QR at camera";}catch(err){scanResult.textContent="Could not start camera: "+(err?.message||err);}}
+async function stopScanner(){if(!html5QrCodeInstance)return;try{await html5QrCodeInstance.stop();}catch(e){}try{html5QrCodeInstance.clear();}catch(e){}html5QrCodeInstance=null;scanResult.textContent="Scanner stopped";}
+function aiRepairQR(raw){if(!raw)return "UNREADABLE";return String(raw).replace(/[^\x20-\x7E]/g,"").trim();}
+async function onQrScanned(decodedText,userEmail){const now=Date.now();if(decodedText===lastScan.text&&now-lastScan.ts<3000)return;lastScan={text:decodedText,ts:now};const repaired=aiRepairQR(decodedText);scanResult.textContent="Scanned: "+repaired;const emp={employeeId:document.getElementById("emp-id").value||"E-1001",employeeName:document.getElementById("emp-name").value||"Ajaykumar",employeeAge:document.getElementById("emp-age").value||42,employeeContact:document.getElementById("emp-contact").value||"+91-9876543210",experience:document.getElementById("emp-exp").value||"15 years",supplyDate:document.getElementById("emp-supply").value||"2025-06-01"};const status=document.getElementById("fitting-status").value||"good";const fittingIdCandidate=String(repaired).match(/[A-Z0-9\-]+/i);const fittingId=fittingIdCandidate?String(repaired).slice(0,64):"FIT-"+Math.floor(Math.random()*100000);const lat=13.0825+(Math.random()-0.5)*0.02;const lng=80.2707+(Math.random()-0.5)*0.02;try{await addDoc(collection(db,"inspections"),{timestamp:new Date().toISOString(),...emp,employeeEmail:userEmail||(authUser&&authUser.email)||"unknown",fittingId,locationZone:"Zone-"+(Math.floor(Math.random()*5)+1),junctionArea:"Junction-"+(Math.floor(Math.random()*10)+1),installedOn:"2025-01-01",installationTime:"10:30 AM",inspectionStage:"Track-Side",maintenanceLastDone:"2025-06-01",maintenanceToBeDone:"2025-12-01",replacementDate:"2026-01-15",maintenanceTime:"3:45 PM",status,qrData:repaired,lat,lng});}catch(err){console.error(err);}if(status==="defective"){scanResult.classList.add('flash');setTimeout(()=>scanResult.classList.remove('flash'),1200);alert("⚠ Defective fitting detected — record submitted.");}}
+
+// --- Leaflet Map ---
+let mapLeaflet=null;
+let markersLeaflet=[];
+function initMap(){if(mapLeaflet)return;mapLeaflet=L.map('map').setView([13.0825,80.2707],12);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors'}).addTo(mapLeaflet);const route=[[13.0825,80.2707],[12.9250,80.1321]];L.polyline(route,{color:'orange',weight:4}).addTo(mapLeaflet);L.marker(route[0]).addTo(mapLeaflet).bindPopup("Chennai Central");L.marker(route[1]).addTo(mapLeaflet).bindPopup("Tambaram");}
+function clearMapMarkers(){markersLeaflet.forEach(m=>mapLeaflet.removeLayer(m));markersLeaflet=[];}
+function addMapMarkers(records){if(!mapLeaflet)return;clearMapMarkers();records.forEach(d=>{const color=d.status==="defective"?"red":"green";const m=L.circleMarker([d.lat||13.0825,d.lng||80.2707],{radius:6,color:color,fillColor:color,fillOpacity:1}).addTo(mapLeaflet);m.bindPopup(`<b>${d.fittingId}</b><br>${d.locationZone}<br>Status: ${d.status}`);markersLeaflet.push(m);});}
+
+// --- Firestore listener ---
+function setupFirestoreListener(){const q=query(collection(db,"inspections"),orderBy("timestamp","desc"));onSnapshot(q,snap=>{const latestRecords={};snap.forEach(doc=>{const d=doc.data();if(!d||!d.fittingId)return;if(!latestRecords[d.fittingId])latestRecords[d.fittingId]=d;});recordsTable.innerHTML="";defectiveAlertsEl.innerHTML="";const employeesMap=new Map();let aiRepairCount=0;let chartData={labels:[],repaired:[],normal:[]};const recordsArray=Object.values(latestRecords);recordsArray.sort((a,b)=>new Date(b.timestamp)-new Date(a.timestamp));recordsArray.forEach(d=>{recordsTable.innerHTML+=`<tr><td>${d.employeeName||"Emp"}</td><td>${d.fittingId||""}</td><td>${d.locationZone||""}</td><td>${d.installedOn||""}</td><td>${d.inspectionStage||""}</td><td>${d.status||""}</td><td>${new Date(d.timestamp).toLocaleString()}</td></tr>`;if(d.employeeId)employeesMap.set(d.employeeId,d);if(d.qrData&&d.qrData.includes("AI-FIXED"))aiRepairCount++;if(d.status==="defective"){const li=document.createElement('li');li.textContent=`${d.employeeName||"Emp"} - ${d.fittingId} at ${d.locationZone} (${new Date(d.timestamp).toLocaleTimeString()})`;li.classList.add('flash');defectiveAlertsEl.prepend(li);}const date=new Date(d.timestamp).toLocaleDateString();const idx=chartData.labels.indexOf(date);if(idx===-1){chartData.labels.push(date);chartData.repaired.push(d.qrData&&d.qrData.includes("AI-FIXED")?1:0);chartData.normal.push(d.qrData&&d.qrData.includes("AI-FIXED")?0:1);}else{chartData.repaired[idx]+=(d.qrData&&d.qrData.includes("AI-FIXED")?1:0);chartData.normal[idx]+=(d.qrData&&d.qrData.includes("AI-FIXED")?0:1);}});totalInspectionsEl.textContent=recordsArray.length;aiRepairsEl.textContent=aiRepairCount;uniqueEmployeesEl.textContent=employeesMap.size;if(scanChart)scanChart.destroy();scanChart=new Chart(scanChartCtx,{type:'bar',data:{labels:chartData.labels,datasets:[{label:'Normal',data:chartData.normal,backgroundColor:'#007bff'},{label:'AI-Repaired',data:chartData.repaired,backgroundColor:'orange'}]},options:{responsive:true,plugins:{legend:{position:'top'}}}});initMap();addMapMarkers(recordsArray);},err=>{console.error(err);});}
+
+// --- Dashboard start ---
+function startDashboard(userEmail){showPage('dashboard');initMap();startScanner(userEmail).catch(err=>{scanResult.textContent="Scanner error: "+(err?.message||err);});setupFirestoreListener();}
+
+// --- Excel export ---
+window.downloadExcel=function(){try{const wb=XLSX.utils.book_new();const tableEl=document.querySelector("table");const ws=XLSX.utils.table_to_sheet(tableEl);XLSX.utils.book_append_sheet(wb,ws,"Inspections");XLSX.writeFile(wb,"Inspection_Records.xlsx");}catch(err){alert("Could not export: "+err?.message);console.error(err);}};
+window.addEventListener("beforeunload",async()=>{try{await stopScanner();}catch(_){}});
+</script>
+</body>
+</html>
